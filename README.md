@@ -1,6 +1,6 @@
 # ResetTools
 
-面向 **Minecraft Paper** 服务端的定时重置插件：在设定时间把玩家从指定世界传送走，然后按顺序异步执行命令（例如用 Multiverse-Core 的 `/mvunload` 卸载世界，交给其他插件完成重置），全部执行完再延迟执行收尾命令。
+面向 **Minecraft Paper** 服务端的定时重置插件：在设定时间把玩家从指定世界传送走，然后按顺序在主线程执行命令（例如用 Multiverse-Core 的 `/mvunload` 卸载世界，交给其他插件完成重置），全部执行完再延迟执行收尾命令。
 > **注意**：本插件由 AI 辅助开发
 
 作者：**NSrank** ｜ 许可证：[MIT](LICENSE)
@@ -13,7 +13,7 @@
 - **安全疏散**：执行前把目标世界内的玩家传送到指定世界与坐标（或目标世界出生点），自动让玩家离开载具。
 - **命令驱动重置**：只负责执行命令，不直接操作世界文件。用 `/mvunload`、`/mvdelete`、`/mvcreate` 等组合即可完成卸载与重建，后续的重置逻辑由 Multiverse 或其他插件负责。
 - **延迟收尾**：`delay-command` 在 `command` 全部执行完毕后再等待指定时长执行，适合「重建完成后再广播/开传送门」。
-- **异步执行**：整条命令链在异步线程调度，不占用服务器主线程；定时只计算一次下次触发时刻，不做每秒轮询。
+- **主线程执行命令**：命令链在主线程顺序调度（Bukkit 要求命令分发必须在主线程），各命令之间以 tick 延迟保持间隔；定时只计算一次下次触发时刻，不做每秒轮询。
 - **提前提醒**：可配置 5 分钟 / 1 分钟 / 10 秒等广播倒计时，只发给目标世界内的玩家。
 - **多任务**：`task.yml` 中每个顶级键就是一个独立任务。
 - **热重载与手动触发**：`/resettools reload`、`/resettools run <id>`、`/resettools next`。
@@ -112,8 +112,8 @@ task_example:
 到达设定时间
   └─ 目标世界不存在 → 记录警告并结束
   └─ 疏散：把该世界玩家传送到目标位置（下车 + 传送 + 提示）  [主线程，Bukkit API]
-  └─ 异步线程执行 command[1..n]，每条间隔 command-interval 秒
-  └─ command 全部执行完 → 等待 delay-command.time → 异步执行 delay-command.command[1..n]
+  └─ 主线程执行 command[1..n]，每条间隔 command-interval 秒
+  └─ command 全部执行完 → 等待 delay-command.time → 主线程执行 delay-command.command[1..n]
 ```
 
 ## 命令与权限
@@ -131,8 +131,8 @@ task_example:
 ## 注意事项与限制
 
 - **重置由命令完成**：插件只负责传送与执行命令，`/mvunload` 等命令需要自行安装对应插件（如 Multiverse-Core）。
-- **命令在异步线程执行**：为了避免卡服，`command` 与 `delay-command` 全链路都在异步线程调度。Bukkit 未承诺命令线程安全，个别插件命令可能要求主线程，若日志出现线程相关异常，请把该命令改为兼容异步的替代方案或反馈。
-- **传送必须在主线程**：玩家传送属于 Bukkit API 操作，仍在主线程执行，但只是瞬时操作，不会造成卡顿。
+- **命令在主线程执行**：Bukkit 的 `dispatchCommand` 只允许在主线程调用（异步分发会被 AsyncCatcher 拦截并报 `Command Dispatched Async`），因此 `command` 与 `delay-command` 全链路在主线程顺序调度。各命令之间以 `command-interval` 的 tick 延迟错开；若某条命令本身非常耗时（如同步重生成大量区块），建议交给自带异步处理的插件命令。
+- **传送在主线程执行**：玩家传送属于 Bukkit API 操作，仍在主线程执行，但只是瞬时操作，不会造成卡顿。
 - **命令以控制台身份执行**：需要玩家身份的逻辑请自行在命令内处理。
 - **错过不补跑**：服务器在该时刻未运行则本次跳过；下次触发按配置的星期与时刻重新计算。
 - **重载会重置排程**：`/resettools reload` 会取消所有待执行命令与定时器，然后重新计算。
@@ -148,7 +148,7 @@ ResetTools/
     ├── java/ns/toolboxes/resettools/
     │   ├── ResetTools.java      # 插件入口
     │   ├── Task.java            # task.yml 单任务解析（含延迟时长解析）
-    │   ├── TaskManager.java     # 排程、疏散、异步命令链
+    │   ├── TaskManager.java     # 排程、疏散、主线程命令链
     │   ├── ResetCommand.java    # /resettools 子命令
     │   └── Text.java            # 颜色码与占位符
     └── resources/
