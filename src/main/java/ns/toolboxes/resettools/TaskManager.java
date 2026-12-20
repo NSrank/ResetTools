@@ -235,12 +235,12 @@ public final class TaskManager {
     }
 
     /**
-     * 命令链路整体在异步线程执行，不在服务器主线程执行。
+     * 命令链路在主线程上顺序执行（Bukkit 命令分发必须发生在主线程），
+     * 各命令之间通过 tick 延迟保持 command-interval 间隔。
      */
     private void startCommandChain(Task task) {
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () ->
-                runSequence(task, task.commands(), 0, 0L,
-                        () -> runSequence(task, task.delayCommands(), 0, task.delayTicks(), null)));
+        runSequence(task, task.commands(), 0, 0L,
+                () -> runSequence(task, task.delayCommands(), 0, task.delayTicks(), null));
     }
 
     /**
@@ -261,14 +261,14 @@ public final class TaskManager {
         if (delayTicks <= 0L) {
             step.run();
         } else {
-            scheduled.add(Bukkit.getScheduler().runTaskLaterAsynchronously(plugin, step, delayTicks));
+            scheduled.add(Bukkit.getScheduler().runTaskLater(plugin, step, delayTicks));
         }
     }
 
     private void dispatch(Task task, String raw) {
         String command = raw.startsWith("/") ? raw.substring(1) : raw;
         command = Text.fill(command, task.worldName(), task.id(), task.time().toString(), 0, 0);
-        plugin.getLogger().info("[任务 " + task.id() + "] 异步执行命令: " + command);
+        plugin.getLogger().info("[任务 " + task.id() + "] 执行命令: " + command);
         try {
             Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command);
         } catch (RuntimeException e) {
